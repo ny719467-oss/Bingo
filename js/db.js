@@ -312,10 +312,12 @@ export async function leaveRoom() {
 
 /* ---------- Game actions ---------- */
 
+/** Sends my finished 5x5 card (numbers 1-25 each once) and marks me ready. */
+export const setReady = (board) => request('ready', { board });
+export const setNotReady = () => request('unready');
 export const startGame = () => request('start');
+/** On my turn: pick a number 1-25 that has not been picked yet. */
+export const pickNumber = (number) => request('pick', { number });
+/** Host only: pick a random free number for whoever's turn it is. */
+export const randomPick = () => request('randompick');
 export const resetToLobby = () => request('newgame');
-export async function callNumber() { return (await request('call')).number; }
-export const setMark = (roomId, index, on) => request('mark', { index, on });
-
-/** The host verifies the line and accepts only the first valid claim. */
-export async function claimWin(roomId, name, line) { return (await request('claim', { line })).won; }

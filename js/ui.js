@@ -3,9 +3,10 @@
  * main.js decides *what* to show; this file decides *how* it looks.
  */
 
-import { COLUMNS, FREE_INDEX, TOTAL_NUMBERS, RANGES, letterFor, columnFor } from './game.js';
+import { SIZE, CELLS, MAX_NUMBER, BINGO } from './game.js';
 
 const $ = (id) => document.getElementById(id);
+const colOf = (i) => i % SIZE; // column of a cell index → picks the colour
 
 /** Escapes text before it is placed into innerHTML (player names are user input). */
 export function esc(value) {
@@ -20,6 +21,9 @@ function hue(uid) {
   for (let i = 0; i < uid.length; i++) h = (h * 31 + uid.charCodeAt(i)) % 360;
   return h;
 }
+
+const ordinal = (n) => ['1st', '2nd', '3rd'][n - 1] || `${n}th`;
+const MEDALS = ['🥇', '🥈', '🥉'];
 
 /* ------------------------------------------------------------------ */
 /* Screens, banners, toasts, buttons                                   */
@@ -58,13 +62,13 @@ export function setSoundIcon(muted) {
 }
 
 /* ------------------------------------------------------------------ */
-/* Lobby                                                               */
+/* Players list (shared by lobby and game)                             */
 /* ------------------------------------------------------------------ */
 
-function playerRow(p, { hostId, uid, extra = '', winnerUid = null }) {
+function playerRow(p, { hostId, uid, extra = '' }) {
   const initial = esc([...p.name][0] || '?').toUpperCase();
   return `
-    <li class="player-item ${p.connected ? '' : 'offline'} ${winnerUid === p.uid ? 'winner' : ''}">
+    <li class="player-item ${p.connected ? '' : 'offline'} ${p.rank === 1 ? 'winner' : ''}">
       <span class="avatar" style="--h:${hue(p.uid)}" aria-hidden="true">${initial}</span>
       <span class="pname">${esc(p.name)}</span>
       ${p.uid === hostId ? '<span class="tag host">HOST</span>' : ''}
@@ -74,23 +78,87 @@ function playerRow(p, { hostId, uid, extra = '', winnerUid = null }) {
     </li>`;
 }
 
+/* ------------------------------------------------------------------ */
+/* Lobby: room info + players                                          */
+/* ------------------------------------------------------------------ */
+
 export function renderLobby({ roomId, players, hostId, uid, minPlayers }) {
   const isHost = hostId === uid;
+  const readyCount = players.filter((p) => p.ready).length;
+  const allReady = players.length > 0 && readyCount === players.length;
   const enough = players.length >= minPlayers;
 
   $('lobby-room-id').textContent = roomId;
   $('lobby-count').textContent = `${players.length} player${players.length === 1 ? '' : 's'}`;
-  $('lobby-players').innerHTML = players.map((p) => playerRow(p, { hostId, uid })).join('');
+  $('lobby-players').innerHTML = players.map((p) => playerRow(p, {
+    hostId, uid,
+    extra: `<span class="status ${p.ready ? 'ok' : ''}">${p.ready ? '✅ Ready' : '✏️ Filling card'}</span>`,
+  })).join('');
 
-  $('btn-start').hidden = !isHost;
-  $('btn-start').disabled = !enough;
-  $('lobby-hint').textContent = isHost
-    ? (enough ? 'Everyone in? Start the game. Keep this tab open: you are hosting the game.' : `Waiting for at least ${minPlayers} players to join…`)
-    : 'Waiting for the host to start the game…';
+  const startBtn = $('btn-start');
+  startBtn.hidden = !isHost;
+  startBtn.disabled = !(allReady && enough);
+
+  let hint;
+  if (!enough) hint = `Waiting for at least ${minPlayers} players to join…`;
+  else if (!allReady) hint = `${readyCount} of ${players.length} ready. Everyone must press Ready.`;
+  else hint = isHost ? 'Everyone is ready! Start the game. Keep this tab open: you are hosting.' : 'Everyone is ready! Waiting for the host to start…';
+  $('lobby-hint').textContent = hint;
 }
 
 /* ------------------------------------------------------------------ */
-/* Game: header, ball, history, tracker                                */
+/* Lobby: the card the player fills in                                 */
+/* ------------------------------------------------------------------ */
+
+export function buildSetupBoard() {
+  const el = $('setup-board');
+  el.innerHTML = '';
+  for (let i = 0; i < CELLS; i++) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'cell empty';
+    b.dataset.index = i;
+    b.dataset.col = colOf(i);
+    b.setAttribute('role', 'gridcell');
+    el.appendChild(b);
+  }
+}
+
+/** draft: array of 25 (0 = empty). ready: card is locked in. */
+export function renderSetup({ draft, ready }) {
+  const placed = draft.filter(Boolean).length;
+  const cells = $('setup-board').children;
+  for (let i = 0; i < CELLS; i++) {
+    const c = cells[i];
+    const n = draft[i];
+    c.textContent = n || '';
+    c.classList.toggle('empty', !n);
+    c.classList.toggle('filled', !!n);
+    c.classList.toggle('last', n === placed && placed > 0 && !ready);
+    c.classList.toggle('locked', ready);
+    c.setAttribute('aria-label', n ? `Square ${i + 1}: number ${n}` : `Square ${i + 1}: empty`);
+  }
+  $('setup-progress').textContent = ready ? '✅ Card locked' : `${placed} / ${CELLS}`;
+  $('btn-undo').disabled = ready || placed === 0;
+  $('btn-clear').disabled = ready || placed === 0;
+  $('btn-autofill').disabled = ready || placed === CELLS;
+  const btn = $('btn-ready');
+  btn.disabled = !ready && placed !== CELLS;
+  btn.textContent = ready ? '↩ Not ready — edit my card' : (placed === CELLS ? "✅ I'm ready" : `Fill ${CELLS - placed} more square${CELLS - placed === 1 ? '' : 's'}`);
+  btn.classList.toggle('btn-primary', !ready);
+  btn.classList.toggle('btn-ghost', ready);
+}
+
+export function popCell(index) {
+  const c = $('setup-board').children[index];
+  if (!c) return;
+  c.classList.remove('pop');
+  void c.offsetWidth;
+  c.classList.add('pop');
+}
+
+/* ------------------------------------------------------------------ */
+/* Game: header, turn bar                                              */
 /* ------------------------------------------------------------------ */
 
 export function setGameHeader(roomId, round) {
@@ -98,150 +166,142 @@ export function setGameHeader(roomId, round) {
   $('game-round').textContent = `Round ${round}`;
 }
 
-export function renderBall(latest, count) {
-  const ball = $('current-ball');
-  ball.classList.toggle('empty', latest == null);
-  ball.dataset.col = latest == null ? 0 : columnFor(latest);
-  $('ball-letter').textContent = latest == null ? '–' : letterFor(latest);
-  $('ball-number').textContent = latest == null ? '?' : latest;
-  $('call-count').textContent = count;
-}
-
-export function animateBall() {
-  const ball = $('current-ball');
-  ball.classList.remove('drop');
-  void ball.offsetWidth; // restart the CSS animation
-  ball.classList.add('drop');
-}
-
-export function renderHistory(calls) {
-  const box = $('history-list');
-  if (!calls.length) {
-    box.innerHTML = '<span class="none">No numbers called yet.</span>';
-    return;
-  }
-  // Newest first. The very latest is highlighted.
-  box.innerHTML = calls.slice().reverse().map((n, i) =>
-    `<span class="chip ${i === 0 ? 'latest' : ''}" data-col="${columnFor(n)}">${letterFor(n)}${n}</span>`).join('');
-}
-
-/** Builds the static 75-number board (B I N G O rows × 15 numbers). */
-export function buildTracker() {
-  $('tracker').innerHTML = RANGES.map(([lo, hi], col) => {
-    let cells = '';
-    for (let n = lo; n <= hi; n++) cells += `<span class="tcell" data-n="${n}">${n}</span>`;
-    return `<div class="tracker-row" data-col="${col}"><b>${COLUMNS[col]}</b>${cells}</div>`;
-  }).join('');
-}
-
-export function updateTracker(calledSet, latest) {
-  $('tracker').querySelectorAll('.tcell').forEach((c) => {
-    const n = Number(c.dataset.n);
-    c.classList.toggle('called', calledSet.has(n));
-    c.classList.toggle('latest', n === latest);
-  });
+/**
+ * entries: [{ uid, name, isMe, current, rank|null }] in turn order.
+ * banner: text; myTurn highlights the banner.
+ */
+export function renderTurnBar({ entries, banner, myTurn }) {
+  const b = $('turn-banner');
+  b.textContent = banner;
+  b.classList.toggle('mine', myTurn);
+  $('turn-order').innerHTML = entries.map((e, i) => `
+    <li class="turn-chip ${e.current ? 'current' : ''} ${e.rank ? 'done' : ''} ${e.isMe ? 'me' : ''}">
+      <span class="turn-no">${e.rank ? MEDALS[e.rank - 1] || e.rank : i + 1}</span>
+      <span class="turn-name">${esc(e.name)}${e.isMe ? ' (you)' : ''}</span>
+    </li>`).join('');
 }
 
 /* ------------------------------------------------------------------ */
-/* Game: my board                                                      */
+/* Game: my card                                                       */
 /* ------------------------------------------------------------------ */
 
 export function buildBoard(board) {
   const el = $('board');
   el.innerHTML = '';
   board.forEach((n, i) => {
-    const b = document.createElement('button');
-    b.type = 'button';
-    b.className = `cell${i === FREE_INDEX ? ' free' : ''}`;
-    b.dataset.index = i;
-    b.dataset.col = i % 5;
-    b.setAttribute('role', 'gridcell');
-    b.setAttribute('aria-label', i === FREE_INDEX ? 'Free space' : `${letterFor(n)} ${n}`);
-    b.innerHTML = i === FREE_INDEX ? '<span>FREE</span>' : `<span>${n}</span>`;
-    el.appendChild(b);
+    const d = document.createElement('div');
+    d.className = 'cell filled';
+    d.dataset.col = colOf(i);
+    d.setAttribute('role', 'gridcell');
+    d.innerHTML = `<span>${n}</span>`;
+    el.appendChild(d);
   });
 }
 
-export function updateBoard(board, marked, calledSet, autoMark, winLine) {
+/** Marks every picked number; gold-highlights cells that belong to a completed line. */
+export function updateBoard(board, calledSet, lineCells) {
   const cells = $('board').children;
   for (let i = 0; i < cells.length; i++) {
-    const c = cells[i];
-    const isMarked = marked[i];
-    c.classList.toggle('marked', isMarked);
-    c.classList.toggle('ready', !isMarked && !autoMark && i !== FREE_INDEX && calledSet.has(board[i]));
-    c.classList.toggle('win', !!winLine && winLine.includes(i));
-    c.setAttribute('aria-pressed', String(isMarked));
+    const marked = calledSet.has(board[i]);
+    cells[i].classList.toggle('marked', marked);
+    cells[i].classList.toggle('line', lineCells.has(i));
+    cells[i].setAttribute('aria-label', `${board[i]}${marked ? ', picked' : ''}`);
   }
 }
 
-export function shakeCell(index) {
-  const c = $('board').children[index];
-  if (!c) return;
-  c.classList.remove('shake');
-  void c.offsetWidth;
-  c.classList.add('shake');
+export function renderProgress(lineCount) {
+  const letters = $('bingo-progress').children;
+  for (let i = 0; i < letters.length; i++) letters[i].classList.toggle('lit', i < lineCount);
+  $('lines-count').textContent = `${lineCount} line${lineCount === 1 ? '' : 's'}`;
 }
 
-export function setBoardStatus(text, hot = false) {
-  const el = $('board-status');
+export function renderLastPick(text) {
+  const el = $('last-pick');
   el.textContent = text;
-  el.classList.toggle('hot', hot);
-}
-
-export function showSpectator(isSpectator) {
-  $('board-wrap').hidden = isSpectator;
-  $('spectator-note').hidden = !isSpectator;
+  el.classList.remove('flash');
+  void el.offsetWidth;
+  el.classList.add('flash');
 }
 
 /* ------------------------------------------------------------------ */
-/* Game: players & host controls                                       */
+/* Game: number picker (left)                                          */
 /* ------------------------------------------------------------------ */
 
-export function renderGamePlayers({ rows, hostId, uid, winnerUid }) {
+/** 25 buttons laid out 5 per row, in numeric order. */
+export function buildPicker() {
+  let html = '';
+  for (let n = 1; n <= MAX_NUMBER; n++) {
+    html += `<button type="button" class="pick" data-n="${n}" data-col="${(n - 1) % SIZE}" aria-label="Pick ${n}">${n}</button>`;
+  }
+  $('picker-grid').innerHTML = html;
+}
+
+export function renderPicker({ calledSet, canPick, turnLabel, note }) {
+  const turn = $('picker-turn');
+  turn.textContent = turnLabel;
+  turn.classList.toggle('mine', canPick);
+  $('picker-note').textContent = note;
+  $('picker-grid').querySelectorAll('.pick').forEach((b) => {
+    const called = calledSet.has(Number(b.dataset.n));
+    b.classList.toggle('called', called);
+    b.disabled = called || !canPick;
+  });
+}
+
+export function renderHistory(calls) {
+  const box = $('history-list');
+  if (!calls.length) { box.innerHTML = '<span class="none">No numbers picked yet.</span>'; return; }
+  box.innerHTML = calls.slice().reverse().map((n, i) =>
+    `<span class="chip ${i === 0 ? 'latest' : ''}" data-col="${(n - 1) % SIZE}">${n}</span>`).join('');
+}
+
+export function setRandomPick({ visible, label }) {
+  const b = $('btn-random-pick');
+  b.hidden = !visible;
+  if (label) b.textContent = label;
+}
+
+/* ------------------------------------------------------------------ */
+/* Game: standings                                                     */
+/* ------------------------------------------------------------------ */
+
+/** rows: [{ uid, name, connected, lines, rank|null }] already sorted. */
+export function renderStandings({ rows, hostId, uid }) {
   $('game-count').textContent = rows.length;
   $('game-players').innerHTML = rows.map((r) => {
-    let extra = '';
-    if (r.away !== null) {
-      extra = r.away === 0
-        ? '<span class="away hot">BINGO!</span>'
-        : `<span class="away ${r.away <= 1 ? 'hot' : ''}">${r.away} to go</span>`;
-    }
-    return playerRow(r, { hostId, uid, extra, winnerUid });
+    const lit = Math.min(5, r.lines);
+    const letters = BINGO.map((l, i) => `<i class="${i < lit ? 'lit' : ''}">${l}</i>`).join('');
+    const rank = r.rank ? `<span class="rank">${MEDALS[r.rank - 1] || ordinal(r.rank)}</span>` : '';
+    return playerRow(r, { hostId, uid, extra: `<span class="mini-bingo" title="${r.lines} lines">${letters}</span>${rank}` });
   }).join('');
 }
 
-export function setHostControls({ isHost, canCall, calling }) {
-  $('host-controls').hidden = !isHost;
-  $('guest-note').hidden = isHost;
-  const btn = $('btn-call');
-  btn.disabled = !canCall || calling;
-  btn.textContent = canCall ? '🎱 Call next number' : 'No more calls';
-}
-
-export function setAutoCallChecked(on) {
-  $('toggle-autocall').checked = on;
-}
-
 /* ------------------------------------------------------------------ */
-/* Winner overlay + confetti                                           */
+/* Results overlay + confetti                                          */
 /* ------------------------------------------------------------------ */
 
 let confettiRaf = null;
 
-export function showWinner({ winnerName, isMe, detail }) {
-  $('win-title').textContent = isMe ? '🎉 BINGO! You won!' : '🎉 BINGO!';
-  $('win-name').textContent = isMe ? 'Congratulations!' : `${winnerName} wins!`;
+/** standings: [{ name, uid, lines, completed }] in final order. */
+export function showResults({ standings, myRank, detail }) {
+  $('win-title').textContent = myRank && myRank <= 3 ? `🎉 You finished ${ordinal(myRank)}!` : '🎉 Game over!';
   $('win-detail').textContent = detail;
+  $('podium').innerHTML = standings.map((s, i) => `
+    <li class="podium-row place-${i + 1}">
+      <span class="medal">${MEDALS[i] || i + 1}</span>
+      <span class="pname">${esc(s.name)}</span>
+      <span class="away ${s.completed ? 'hot' : ''}">${s.completed ? '5 lines ✔' : `${s.lines} line${s.lines === 1 ? '' : 's'}`}</span>
+    </li>`).join('');
   $('win-overlay').hidden = false;
   startConfetti();
 }
 
-export function setWinnerControls(isHost) {
+export function setResultControls(isHost) {
   $('btn-new-game').hidden = !isHost;
   $('win-wait').hidden = isHost;
 }
 
-export function hideWinner() {
+export function hideResults() {
   $('win-overlay').hidden = true;
   stopConfetti();
 }
@@ -250,18 +310,14 @@ function startConfetti() {
   stopConfetti();
   const canvas = $('confetti');
   const ctx = canvas.getContext('2d');
-  const resize = () => { canvas.width = innerWidth; canvas.height = innerHeight; };
-  resize();
+  canvas.width = innerWidth;
+  canvas.height = innerHeight;
   const colors = ['#3b82f6', '#ef4444', '#f59e0b', '#22c55e', '#a855f7', '#ffd166', '#ff6b9d'];
   const pieces = Array.from({ length: 140 }, () => ({
-    x: Math.random() * canvas.width,
-    y: -Math.random() * canvas.height,
-    w: 6 + Math.random() * 8,
-    h: 8 + Math.random() * 10,
-    vy: 2 + Math.random() * 4,
-    vx: -1.5 + Math.random() * 3,
-    rot: Math.random() * Math.PI,
-    vr: -0.2 + Math.random() * 0.4,
+    x: Math.random() * canvas.width, y: -Math.random() * canvas.height,
+    w: 6 + Math.random() * 8, h: 8 + Math.random() * 10,
+    vy: 2 + Math.random() * 4, vx: -1.5 + Math.random() * 3,
+    rot: Math.random() * Math.PI, vr: -0.2 + Math.random() * 0.4,
     color: colors[Math.floor(Math.random() * colors.length)],
   }));
   const start = performance.now();
@@ -277,7 +333,6 @@ function startConfetti() {
       ctx.fillRect(-p.w / 2, -p.h / 2, p.w, p.h);
       ctx.restore();
     }
-    // Keep going for ~9s, then stop on its own.
     if (now - start < 9000) confettiRaf = requestAnimationFrame(frame);
     else ctx.clearRect(0, 0, canvas.width, canvas.height);
   };
@@ -288,5 +343,3 @@ function stopConfetti() {
   if (confettiRaf) cancelAnimationFrame(confettiRaf);
   confettiRaf = null;
 }
-
-export { TOTAL_NUMBERS };

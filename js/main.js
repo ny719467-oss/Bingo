@@ -1,11 +1,11 @@
 /**
  * main.js — App controller.
  *
- * Flow:  home → (create | join) → lobby → game → winner → (host: new game → lobby)
+ * Flow:  home → (create | join) → lobby (fill card + Ready) → game (turns) → results → lobby
  *
  * The room snapshot (owned by the host) is the single source of truth. Every change
  * is applied by the host; every client re-renders from the same snapshot, so all
- * players always see the same called numbers, player list and winner.
+ * players always see the same picks, turns and standings.
  */
 
 import * as db from './db.js';
@@ -16,7 +16,8 @@ import { sound } from './sound.js';
 const $ = (id) => document.getElementById(id);
 const SESSION_KEY = 'bingo.session';
 const NAME_KEY = 'bingo.name';
-const AUTO_MARK_KEY = 'bingo.autoMark';
+const ordinal = (n) => ['1st', '2nd', '3rd'][n - 1] || `${n}th`;
+const emptyDraft = () => Array(G.CELLS).fill(0);
 
 /* ------------------------------------------------------------------ */
 /* State                                                               */
@@ -30,20 +31,16 @@ const state = {
   unsubRoom: null,
   stopPresence: null,
 
-  // Per-round bookkeeping (reset when the round number changes)
+  draft: emptyDraft(),   // the card being filled in the lobby (0 = empty square)
+  draftKey: null,
+
   round: null,
   boardKey: null,
   seenCalls: null,       // null = "first render of this round" (don't animate)
-  shownWinKey: null,
-  verifiedKey: null,
-
-  // Action guards
-  claiming: false,
-  claimBlockedUntil: 0,
-  calling: false,
-  autoTimer: null,
-
-  autoMark: (() => { try { return localStorage.getItem(AUTO_MARK_KEY) !== '0'; } catch { return true; } })(),
+  prevTurn: null,
+  lastPickText: null,
+  shownResultKey: null,
+  picking: false,
 };
 
 /* ------------------------------------------------------------------ */
@@ -62,10 +59,10 @@ function friendly(err) {
   return err?.message || 'Something went wrong. Please try again.';
 }
 
-/** Snapshots may give arrays or objects; normalise a board to a 25-length array or null. */
+/** Snapshots may give arrays or objects; normalise a card to a 25-length array or null. */
 function toBoard(raw) {
   if (!raw) return null;
-  return Array.from({ length: 25 }, (_, i) => Number(raw[i] ?? 0));
+  return Array.from({ length: G.CELLS }, (_, i) => Number(raw[i] ?? 0));
 }
 
 /** Players as a clean array, ordered by join time. */
@@ -77,13 +74,15 @@ function playersOf(room) {
       name: p.name,
       connected: p.connected === true,
       joinedAt: p.joinedAt || 0,
+      ready: p.ready === true,
+      lines: p.lines || 0,
       board: toBoard(p.board),
-      marks: p.marks || {},
     }))
     .sort((a, b) => a.joinedAt - b.joinedAt);
 }
 
 const callsOf = (room) => (room.calls ? Object.values(room.calls) : []);
+const arr = (v) => (v ? Object.values(v) : []);
 
 /* ------------------------------------------------------------------ */
 /* Boot                                                                */
@@ -91,8 +90,8 @@ const callsOf = (room) => (room.calls ? Object.values(room.calls) : []);
 
 async function boot() {
   ui.setSoundIcon(sound.isMuted());
-  ui.buildTracker();
-  $('toggle-auto').checked = state.autoMark;
+  ui.buildSetupBoard();
+  ui.buildPicker();
   wireEvents();
 
   // Pre-fill name + room code (invite links look like  ?room=ABC123)
@@ -108,7 +107,7 @@ async function boot() {
     ui.setHomeError(friendly(err));
     return;
   }
-  db.watchConnection((online) => ui.setOffline(!online));
+  db.watchConnection((online) => ui.setOffline(!online && !!state.roomId));
 
   // Reconnect to the room we were in before a refresh / crash.
   const saved = load(SESSION_KEY);
@@ -207,21 +206,21 @@ async function enterRoom(roomId, name, { alreadyJoined = false, rejoin = false }
 }
 
 async function leaveRoom({ silent = false } = {}) {
-  stopAutoCall();
-  const { roomId, room } = state;
+  const { roomId } = state;
   state.unsubRoom?.();
   state.stopPresence?.();
   state.unsubRoom = null;
   state.stopPresence = null;
-  if (roomId) await db.leaveRoom(roomId, room?.status);
+  if (roomId) await db.leaveRoom(roomId);
 
   Object.assign(state, {
     roomId: null, room: null, round: null, boardKey: null, seenCalls: null,
-    shownWinKey: null, verifiedKey: null, claiming: false,
+    prevTurn: null, lastPickText: null, shownResultKey: null, draft: emptyDraft(), draftKey: null,
   });
   drop(SESSION_KEY);
   history.replaceState(null, '', location.pathname);
-  ui.hideWinner();
+  ui.hideResults();
+  ui.setOffline(false);
   ui.showScreen('home');
   if (!silent) ui.toast('You left the room.');
 }
@@ -233,7 +232,7 @@ async function leaveRoom({ silent = false } = {}) {
 function onRoomData(room) {
   if (!state.roomId) return;
   if (!room) {
-    // The room vanished from the database.
+    // The host closed the room (or became unreachable).
     leaveRoom({ silent: true });
     ui.toast('The host left, so this room has closed.', 'error');
     return;
@@ -242,7 +241,6 @@ function onRoomData(room) {
 
   const players = playersOf(room);
   if (!players.some((p) => p.uid === state.uid)) {
-    // We were removed (e.g. data cleared). Go back home cleanly.
     leaveRoom({ silent: true });
     ui.toast('You are no longer in this room.', 'error');
     return;
@@ -252,11 +250,27 @@ function onRoomData(room) {
   else renderGame(room, players);
 }
 
+/* ---------- Lobby: fill the card, press Ready ---------- */
+
+const draftStorageKey = (room) => `bingo.draft.${room.id}.${room.round}`;
+
 function renderLobby(room, players) {
-  stopAutoCall();
-  ui.hideWinner();
+  ui.hideResults();
   state.round = null; // next game starts fresh
   ui.showScreen('lobby');
+
+  const me = players.find((p) => p.uid === state.uid);
+
+  // Load the saved draft once per round (survives a page refresh).
+  const key = draftStorageKey(room);
+  if (state.draftKey !== key) {
+    state.draftKey = key;
+    let saved = null;
+    try { saved = JSON.parse(load(key)); } catch { /* ignore */ }
+    state.draft = Array.isArray(saved) && saved.length === G.CELLS ? saved.map(Number) : emptyDraft();
+  }
+  if (me.ready && me.board) state.draft = me.board.slice(); // the locked card from the host
+
   ui.renderLobby({
     roomId: state.roomId,
     players,
@@ -264,15 +278,103 @@ function renderLobby(room, players) {
     uid: state.uid,
     minPlayers: G.SETTINGS.MIN_PLAYERS,
   });
+  ui.renderSetup({ draft: state.draft, ready: me.ready });
 }
+
+const saveDraft = () => state.room && save(draftStorageKey(state.room), JSON.stringify(state.draft));
+
+function refreshSetup() {
+  const room = state.room;
+  const me = room && playersOf(room).find((p) => p.uid === state.uid);
+  ui.renderSetup({ draft: state.draft, ready: !!me?.ready });
+}
+
+function myPlayer() {
+  return state.room && playersOf(state.room).find((p) => p.uid === state.uid);
+}
+
+/** Tap a square: the next number (1, 2, 3 …) goes into it. */
+function onSetupCell(i) {
+  const me = myPlayer();
+  if (!me || me.ready) return;
+  const placed = state.draft.filter(Boolean).length;
+  if (state.draft[i]) {
+    if (state.draft[i] === placed) onUndo(); // tapping the latest number removes it
+    else ui.toast('Use Undo to remove numbers, newest first.', 'info', 1800);
+    return;
+  }
+  state.draft[i] = placed + 1;
+  saveDraft();
+  sound.mark();
+  refreshSetup();
+  ui.popCell(i);
+}
+
+function onUndo() {
+  const me = myPlayer();
+  if (!me || me.ready) return;
+  const placed = state.draft.filter(Boolean).length;
+  if (!placed) return;
+  state.draft[state.draft.indexOf(placed)] = 0;
+  saveDraft();
+  sound.click();
+  refreshSetup();
+}
+
+function onClear() {
+  const me = myPlayer();
+  if (!me || me.ready) return;
+  state.draft = emptyDraft();
+  saveDraft();
+  sound.click();
+  refreshSetup();
+}
+
+/** Fills the remaining empty squares with the remaining numbers in random order. */
+function onAutoFill() {
+  const me = myPlayer();
+  if (!me || me.ready) return;
+  const used = new Set(state.draft.filter(Boolean));
+  const left = G.shuffle(Array.from({ length: G.MAX_NUMBER }, (_, k) => k + 1).filter((n) => !used.has(n)));
+  state.draft = state.draft.map((n) => n || left.pop());
+  saveDraft();
+  sound.mark();
+  refreshSetup();
+}
+
+async function onReadyToggle() {
+  const me = myPlayer();
+  if (!me) return;
+  const btn = $('btn-ready');
+  ui.setBusy(btn, true);
+  try {
+    if (me.ready) await db.setNotReady();
+    else await db.setReady(state.draft);
+    sound.click();
+  } catch (err) {
+    sound.error();
+    ui.toast(friendly(err), 'error');
+  } finally {
+    ui.setBusy(btn, false);
+    refreshSetup();
+  }
+}
+
+/* ---------- Game ---------- */
 
 function renderGame(room, players) {
   const calls = callsOf(room);
   const calledSet = new Set(calls);
-  const latest = calls.length ? calls[calls.length - 1] : null;
+  const finished = room.status === 'finished';
   const isHost = room.hostId === state.uid;
   const me = players.find((p) => p.uid === state.uid);
-  const winner = room.winner || null;
+  const byUid = new Map(players.map((p) => [p.uid, p]));
+  const ranking = arr(room.ranking);
+  const order = arr(room.order);
+  const rankOf = (uid) => { const i = ranking.findIndex((r) => r.uid === uid); return i < 0 ? null : i + 1; };
+  const myRank = rankOf(state.uid);
+  const turnPlayer = room.turn ? byUid.get(room.turn) : null;
+  const myTurn = !finished && room.turn === state.uid;
 
   ui.showScreen('game');
   ui.setGameHeader(state.roomId, room.round || 1);
@@ -282,77 +384,90 @@ function renderGame(room, players) {
     state.round = room.round;
     state.boardKey = null;
     state.seenCalls = null;
-    state.shownWinKey = null;
-    state.verifiedKey = null;
-    stopAutoCall();
-    ui.hideWinner();
+    state.prevTurn = null;
+    state.lastPickText = null;
+    state.shownResultKey = null;
+    ui.hideResults();
   }
 
-  /* ---- My board ---- */
-  let marked = null;
+  /* ---- My card ---- */
   if (me && me.board) {
-    ui.showSpectator(false);
     const key = `${room.round}:${me.board.join(',')}`;
     if (state.boardKey !== key) { ui.buildBoard(me.board); state.boardKey = key; }
-
-    marked = G.effectiveMarks(me.board, calledSet, me.marks, state.autoMark);
-    const myWinLine = winner && winner.uid === state.uid ? winner.line : null;
-    ui.updateBoard(me.board, marked, calledSet, state.autoMark, myWinLine);
-
-    const toGo = G.minToGo(marked);
-    if (winner) ui.setBoardStatus(winner.uid === state.uid ? '🏆 You got BINGO!' : 'Game over');
-    else if (!calls.length) ui.setBoardStatus('Waiting for the first number…');
-    else if (toGo === 1) ui.setBoardStatus('🔥 One number away from Bingo!', true);
-    else ui.setBoardStatus(`${toGo} more cells to complete a line`);
-  } else {
-    ui.showSpectator(true);
+    const done = G.completedLines(me.board, calledSet);
+    ui.updateBoard(me.board, calledSet, new Set(done.flat()));
+    ui.renderProgress(done.length);
   }
 
-  /* ---- Called numbers ---- */
-  ui.renderBall(latest, calls.length);
-  ui.renderHistory(calls);
-  ui.updateTracker(calledSet, latest);
-  if (state.seenCalls !== null && calls.length > state.seenCalls && latest) {
-    ui.animateBall();
-    sound.call();
-    sound.speak(`${G.letterFor(latest)} ${latest}`);
-  }
-  state.seenCalls = calls.length;
+  /* ---- Turn bar ---- */
+  let banner;
+  if (finished) banner = '🏁 Game over!';
+  else if (myRank) banner = `🏅 You finished ${ordinal(myRank)}! Watching the rest…`;
+  else if (myTurn) banner = '🎯 Your turn! Pick a number from the left.';
+  else banner = turnPlayer ? `⏳ ${turnPlayer.name} is choosing a number…` : 'Waiting…';
 
-  /* ---- Players ---- */
-  ui.renderGamePlayers({
-    rows: players.map((p) => ({ ...p, away: p.board ? G.distanceToBingo(p.board, calledSet) : null })),
-    hostId: room.hostId,
-    uid: state.uid,
-    winnerUid: winner?.uid || null,
+  ui.renderTurnBar({
+    entries: order.map((uid) => ({
+      uid,
+      name: byUid.get(uid)?.name || '?',
+      isMe: uid === state.uid,
+      current: uid === room.turn,
+      rank: rankOf(uid),
+    })),
+    banner,
+    myTurn: myTurn && !myRank,
   });
 
-  /* ---- Host controls ---- */
-  const canCall = !winner && calls.length < G.TOTAL_NUMBERS;
-  ui.setHostControls({ isHost, canCall, calling: state.calling });
-  if (!isHost || !canCall) stopAutoCall();
+  /* ---- Picker (left) ---- */
+  ui.renderPicker({
+    calledSet,
+    canPick: myTurn,
+    turnLabel: finished ? 'Game over' : myTurn ? '👉 Your turn!' : turnPlayer ? `${turnPlayer.name}'s turn` : '—',
+    note: finished ? '' : myTurn ? 'Tap any number that is not crossed out.' : 'Wait for your turn.',
+  });
+  ui.setRandomPick({
+    visible: isHost && !finished && !!turnPlayer,
+    label: turnPlayer ? `🎲 Random pick for ${turnPlayer.name}` : null,
+  });
 
-  /* ---- Win detection (me) ---- */
-  if (!winner && marked && !state.claiming && Date.now() > state.claimBlockedUntil) {
-    const line = G.findWinningLine(marked);
-    if (line) claimBingo(line);
+  /* ---- New pick: sound + message + turn alert ---- */
+  const lp = room.lastPick;
+  if (state.seenCalls !== null && calls.length > state.seenCalls && lp) {
+    sound.call();
+    sound.speak(String(lp.number));
   }
+  const text = lp ? `${lp.uid === state.uid ? 'You' : lp.name} picked ${lp.number}` : 'Waiting for the first pick…';
+  if (text !== state.lastPickText) { ui.renderLastPick(text); state.lastPickText = text; }
+  state.seenCalls = calls.length;
 
-  /* ---- Winner overlay ---- */
-  if (winner) {
-    const key = `${room.round}:${winner.uid}`;
-    if (state.shownWinKey !== key) {
-      state.shownWinKey = key;
-      ui.showWinner({
-        winnerName: winner.name,
-        isMe: winner.uid === state.uid,
-        detail: `Completed ${G.lineLabel(winner.line)} after ${calls.length} numbers.`,
+  if (myTurn && state.prevTurn !== state.uid && state.prevTurn !== null) {
+    ui.toast('It is your turn: pick a number!', 'success', 2500);
+    sound.join();
+  }
+  state.prevTurn = room.turn || '';
+
+  /* ---- History + standings ---- */
+  ui.renderHistory(calls);
+  const rows = players
+    .map((p) => ({ ...p, rank: rankOf(p.uid) }))
+    .sort((a, b) => (a.rank && b.rank ? a.rank - b.rank : a.rank ? -1 : b.rank ? 1 : b.lines - a.lines || a.joinedAt - b.joinedAt));
+  ui.renderStandings({ rows, hostId: room.hostId, uid: state.uid });
+
+  /* ---- Results ---- */
+  if (finished) {
+    const key = `${room.round}`;
+    if (state.shownResultKey !== key) {
+      state.shownResultKey = key;
+      ui.showResults({
+        standings: ranking,
+        myRank,
+        detail: `Decided after ${calls.length} picks. The first to complete 5 lines wins.`,
       });
       sound.win();
     }
-    ui.setWinnerControls(isHost);
+    ui.setResultControls(isHost);
   } else {
-    ui.hideWinner();
+    ui.hideResults();
   }
 }
 
@@ -360,107 +475,47 @@ function renderGame(room, players) {
 /* Game actions                                                        */
 /* ------------------------------------------------------------------ */
 
-async function claimBingo(line) {
-  state.claiming = true;
-  try {
-    // The host verifies the line and accepts only the first valid claim.
-    await db.claimWin(state.roomId, state.name, line);
-  } catch (err) {
-    state.claimBlockedUntil = Date.now() + 4000; // avoid a retry loop
-    ui.toast(friendly(err), 'error');
-  } finally {
-    state.claiming = false;
-  }
-}
-
-async function onCallNumber() {
-  if (state.calling) return;
-  state.calling = true;
-  try {
-    const n = await db.callNumber(state.roomId);
-    if (n === null && (state.room && callsOf(state.room).length >= G.TOTAL_NUMBERS)) {
-      ui.toast('All 75 numbers have been called.');
-    }
-  } catch (err) {
-    sound.error();
-    ui.toast(friendly(err), 'error');
-    stopAutoCall();
-  } finally {
-    state.calling = false;
-    if (state.room) renderGame(state.room, playersOf(state.room));
-  }
-}
-
-function startAutoCall() {
-  stopAutoCall(false);
-  const seconds = Number($('auto-speed').value) || 5;
-  ui.setAutoCallChecked(true);
-  state.autoTimer = setInterval(onCallNumber, seconds * 1000);
-  onCallNumber();
-}
-
-function stopAutoCall(updateToggle = true) {
-  if (state.autoTimer) clearInterval(state.autoTimer);
-  state.autoTimer = null;
-  if (updateToggle) ui.setAutoCallChecked(false);
-}
-
 async function onStartGame() {
-  const { room } = state;
-  if (!room || room.hostId !== state.uid) return;
-  const players = playersOf(room);
-  if (players.length < G.SETTINGS.MIN_PLAYERS) {
-    ui.toast(`You need at least ${G.SETTINGS.MIN_PLAYERS} players to start.`, 'error');
-    return;
-  }
   const btn = $('btn-start');
   ui.setBusy(btn, true);
   try {
-    await db.startGame(state.roomId, room.round, players.map((p) => p.uid));
+    await db.startGame();
+    sound.call();
   } catch (err) {
+    sound.error();
     ui.toast(friendly(err), 'error');
   } finally {
     ui.setBusy(btn, false);
   }
+}
+
+/** The player whose turn it is taps a number on the left. */
+async function onPick(n) {
+  if (state.picking) return;
+  state.picking = true;
+  try {
+    await db.pickNumber(n);
+  } catch (err) {
+    sound.error();
+    ui.toast(friendly(err), 'error', 2200);
+  } finally {
+    state.picking = false;
+  }
+}
+
+async function onRandomPick() {
+  try { await db.randomPick(); } catch (err) { ui.toast(friendly(err), 'error'); }
 }
 
 async function onNewGame() {
-  const { room } = state;
-  if (!room || room.hostId !== state.uid) return;
   const btn = $('btn-new-game');
   ui.setBusy(btn, true);
   try {
-    await db.resetToLobby(state.roomId, playersOf(room).map((p) => p.uid));
+    await db.resetToLobby();
   } catch (err) {
     ui.toast(friendly(err), 'error');
   } finally {
     ui.setBusy(btn, false);
-  }
-}
-
-/** Player clicked a cell on their card. */
-async function onCellClick(index) {
-  const room = state.room;
-  const me = room && playersOf(room).find((p) => p.uid === state.uid);
-  if (!me || !me.board || room.winner || index === G.FREE_INDEX) return;
-
-  const calledSet = new Set(callsOf(room));
-  const number = me.board[index];
-
-  // Rule: a number that has not been called cannot be marked.
-  if (!calledSet.has(number)) {
-    sound.error();
-    ui.shakeCell(index);
-    ui.toast('That number has not been called yet.', 'error', 1800);
-    return;
-  }
-  if (state.autoMark) return; // already marked automatically
-
-  sound.mark();
-  try {
-    await db.setMark(state.roomId, index, !me.marks[index]);
-  } catch (err) {
-    ui.toast(friendly(err), 'error');
   }
 }
 
@@ -472,8 +527,7 @@ async function copyText(text, okMessage) {
   try {
     await navigator.clipboard.writeText(text);
   } catch {
-    // Fallback for older browsers / non-secure contexts.
-    const ta = document.createElement('textarea');
+    const ta = document.createElement('textarea'); // fallback for older browsers
     ta.value = text;
     ta.style.position = 'fixed';
     ta.style.opacity = '0';
@@ -490,14 +544,11 @@ async function copyText(text, okMessage) {
 /* ------------------------------------------------------------------ */
 
 function wireEvents() {
-  // Browsers only allow audio after a user gesture.
-  document.addEventListener('pointerdown', () => sound.unlock(), { once: true });
+  document.addEventListener('pointerdown', () => sound.unlock(), { once: true }); // audio needs a gesture
 
-  $('btn-sound').addEventListener('click', () => {
-    ui.setSoundIcon(sound.toggle());
-    sound.click();
-  });
+  $('btn-sound').addEventListener('click', () => { ui.setSoundIcon(sound.toggle()); sound.click(); });
 
+  // Home
   $('btn-create').addEventListener('click', () => { sound.click(); onCreate(); });
   $('btn-join').addEventListener('click', () => { sound.click(); onJoin(); });
   $('player-name').addEventListener('keydown', (e) => { if (e.key === 'Enter') ($('room-code-input').value ? onJoin() : onCreate()); });
@@ -506,34 +557,33 @@ function wireEvents() {
     e.target.value = e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '');
   });
 
+  // Lobby
+  $('setup-board').addEventListener('click', (e) => {
+    const cell = e.target.closest('.cell');
+    if (cell) onSetupCell(Number(cell.dataset.index));
+  });
+  $('btn-undo').addEventListener('click', onUndo);
+  $('btn-clear').addEventListener('click', onClear);
+  $('btn-autofill').addEventListener('click', onAutoFill);
+  $('btn-ready').addEventListener('click', onReadyToggle);
   $('btn-copy-code').addEventListener('click', () => copyText(state.roomId, 'Room ID copied!'));
   $('btn-copy-link').addEventListener('click', () => {
     copyText(`${location.origin}${location.pathname}?room=${state.roomId}`, 'Invite link copied!');
   });
-
-  $('btn-start').addEventListener('click', () => { sound.click(); onStartGame(); });
+  $('btn-start').addEventListener('click', onStartGame);
   $('btn-leave-lobby').addEventListener('click', () => leaveRoom());
+
+  // Game
+  $('picker-grid').addEventListener('click', (e) => {
+    const b = e.target.closest('.pick');
+    if (b && !b.disabled) onPick(Number(b.dataset.n));
+  });
+  $('btn-random-pick').addEventListener('click', onRandomPick);
   $('btn-leave-game').addEventListener('click', () => {
     if (confirm('Leave the game? You can rejoin later with the same Room ID.')) leaveRoom();
   });
   $('btn-leave-win').addEventListener('click', () => leaveRoom());
   $('btn-new-game').addEventListener('click', onNewGame);
-
-  $('btn-call').addEventListener('click', onCallNumber);
-  $('toggle-autocall').addEventListener('change', (e) => (e.target.checked ? startAutoCall() : stopAutoCall()));
-  $('auto-speed').addEventListener('change', () => { if ($('toggle-autocall').checked) startAutoCall(); });
-
-  $('toggle-auto').addEventListener('change', (e) => {
-    state.autoMark = e.target.checked;
-    save(AUTO_MARK_KEY, state.autoMark ? '1' : '0');
-    if (state.room?.status === 'playing') renderGame(state.room, playersOf(state.room));
-  });
-
-  // One delegated listener for all 25 cells.
-  $('board').addEventListener('click', (e) => {
-    const cell = e.target.closest('.cell');
-    if (cell) onCellClick(Number(cell.dataset.index));
-  });
 }
 
 boot();

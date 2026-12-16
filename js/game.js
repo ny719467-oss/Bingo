@@ -1,22 +1,28 @@
 /**
- * game.js — Pure Bingo logic.
- * No DOM and no Firebase in here, so it is easy to read and to unit-test.
+ * game.js — Pure game rules. No DOM, no networking.
  *
- * Board layout: a flat array of 25 numbers in row-major order
- *   index = row * 5 + col      (col 0..4 = B I N G O)
- * The centre cell (index 12) is the FREE space and is stored as 0.
+ * THE GAME
+ *   • Every player fills their own 5×5 card by tapping squares: the 1st tap puts 1,
+ *     the 2nd tap puts 2 … the 25th puts 25.
+ *   • Players press Ready. When everyone is ready the host starts the game.
+ *   • Turns go in a random order. On your turn you pick a number 1–25 that nobody has
+ *     picked yet; it is crossed off on EVERY player's card.
+ *   • Each completed row, column or diagonal is one line. The first player to reach
+ *     5 lines (B-I-N-G-O) is 1st, the next is 2nd, then 3rd.
+ *
+ * Board layout: flat array of 25 numbers, row-major: index = row * 5 + col.
  */
 
-export const COLUMNS = ['B', 'I', 'N', 'G', 'O'];
-export const RANGES = [[1, 15], [16, 30], [31, 45], [46, 60], [61, 75]];
-export const TOTAL_NUMBERS = 75;
-export const FREE_INDEX = 12;
 export const SIZE = 5;
+export const CELLS = 25;
+export const MAX_NUMBER = 25;
+export const LINES_TO_WIN = 5;
+export const PODIUM = 3;
+export const BINGO = ['B', 'I', 'N', 'G', 'O'];
 
-/** Room limits (the database rules enforce MAX_PLAYERS too). */
 export const SETTINGS = {
-  MIN_PLAYERS: 2, // host needs at least this many players to start. Set to 1 for solo testing.
-  MAX_PLAYERS: 20,
+  MIN_PLAYERS: 2, // host needs at least this many ready players. Set to 1 for solo testing.
+  MAX_PLAYERS: 10,
 };
 
 /* ------------------------------------------------------------------ */
@@ -60,34 +66,27 @@ export const isValidRoomId = (id) => /^[A-Z0-9]{6}$/.test(id);
 /* Boards                                                              */
 /* ------------------------------------------------------------------ */
 
-/** Which BINGO letter a number belongs to. */
-export function letterFor(n) {
-  return COLUMNS[Math.min(4, Math.floor((n - 1) / 15))];
+/** A random complete card (used by the "Auto-fill" button). */
+export function randomBoard() {
+  return shuffle(Array.from({ length: CELLS }, (_, i) => i + 1));
 }
 
-/** Column index (0..4) for a number. */
-export function columnFor(n) {
-  return Math.min(4, Math.floor((n - 1) / 15));
-}
-
-/** Generates a fresh random 5×5 board following standard Bingo ranges. */
-export function generateBoard() {
-  const columns = RANGES.map(([lo, hi]) => {
-    const pool = [];
-    for (let n = lo; n <= hi; n++) pool.push(n);
-    return shuffle(pool).slice(0, SIZE);
-  });
-  const board = [];
-  for (let r = 0; r < SIZE; r++) for (let c = 0; c < SIZE; c++) board.push(columns[c][r]);
-  board[FREE_INDEX] = 0; // FREE
-  return board;
+/** A card is valid if it contains each of 1..25 exactly once. */
+export function isValidBoard(board) {
+  if (!Array.isArray(board) || board.length !== CELLS) return false;
+  const seen = new Set();
+  for (const n of board) {
+    if (!Number.isInteger(n) || n < 1 || n > MAX_NUMBER || seen.has(n)) return false;
+    seen.add(n);
+  }
+  return true;
 }
 
 /* ------------------------------------------------------------------ */
-/* Lines & winning                                                     */
+/* Lines                                                               */
 /* ------------------------------------------------------------------ */
 
-/** All 12 winning lines: 5 rows, 5 columns, 2 diagonals (as cell indices). */
+/** All 12 lines: 5 rows, 5 columns, 2 diagonals (as cell indices). */
 export const LINES = (() => {
   const lines = [];
   for (let r = 0; r < SIZE; r++) lines.push([0, 1, 2, 3, 4].map((c) => r * SIZE + c));
@@ -97,51 +96,10 @@ export const LINES = (() => {
   return lines;
 })();
 
-/** Human-readable name for a winning line. */
-export function lineLabel(cells) {
-  const idx = LINES.findIndex((l) => cells && l.every((v, i) => v === cells[i]));
-  if (idx < 0) return 'Bingo';
-  if (idx < 5) return `Row ${idx + 1}`;
-  if (idx < 10) return `Column ${COLUMNS[idx - 5]}`;
-  return idx === 10 ? 'Diagonal ↘' : 'Diagonal ↙';
+/** The lines whose five numbers have all been picked. */
+export function completedLines(board, calledSet) {
+  if (!board) return [];
+  return LINES.filter((line) => line.every((i) => calledSet.has(board[i])));
 }
 
-/**
- * Which cells count as marked.
- * A cell is marked if it is FREE, or its number has been called AND the player
- * either has auto-mark on or has manually marked it.
- * (Uncalled numbers can never be marked.)
- */
-export function effectiveMarks(board, calledSet, manual, autoMark) {
-  return board.map((n, i) => {
-    if (i === FREE_INDEX) return true;
-    if (!calledSet.has(n)) return false;
-    return autoMark || !!(manual && manual[i]);
-  });
-}
-
-/** First complete line (array of cell indices) or null. */
-export function findWinningLine(marked) {
-  return LINES.find((line) => line.every((i) => marked[i])) || null;
-}
-
-/** Fewest cells still needed to complete any line (0 = Bingo). */
-export function minToGo(marked) {
-  return Math.min(...LINES.map((line) => line.filter((i) => !marked[i]).length));
-}
-
-/** "How far from Bingo" for any player, assuming everything called is marked. */
-export function distanceToBingo(board, calledSet) {
-  return minToGo(effectiveMarks(board, calledSet, null, true));
-}
-
-/**
- * Independent check of a Bingo claim: the line must be a real line and every
- * cell on it must be FREE or a number that really was called.
- */
-export function verifyLine(board, calledSet, line) {
-  if (!board || !Array.isArray(line)) return false;
-  const isRealLine = LINES.some((l) => l.length === line.length && l.every((v, i) => v === line[i]));
-  if (!isRealLine) return false;
-  return line.every((i) => i === FREE_INDEX || calledSet.has(board[i]));
-}
+export const hasWon = (lineCount) => lineCount >= LINES_TO_WIN;

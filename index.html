@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#24135f">
-  <meta name="description" content="Play multiplayer Bingo online with friends. Create a room, share the code, and play in real time.">
+  <meta name="description" content="Play multiplayer Bingo online with friends. Fill your card, get ready, and take turns picking numbers.">
   <title>Bingo Party — Multiplayer Bingo</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -26,16 +26,16 @@
 
   <main>
     <!-- LOADING -->
-    <section id="screen-loading" class="screen center">
+    <section id="screen-loading" class="screen screen-narrow center">
       <div class="spinner" aria-hidden="true"></div>
       <p class="muted">Connecting…</p>
     </section>
 
     <!-- HOME -->
-    <section id="screen-home" class="screen" hidden>
+    <section id="screen-home" class="screen screen-narrow" hidden>
       <div class="card home-card">
         <h1>Bingo <span class="grad">Party</span></h1>
-        <p class="muted">Play live with friends on any device. Create a room, share the code, and let the numbers fly.</p>
+        <p class="muted">Fill your own card, get ready, and take turns picking numbers. First to 5 lines wins!</p>
 
         <label class="field">
           <span>Your name</span>
@@ -55,112 +55,102 @@
       </div>
     </section>
 
-    <!-- LOBBY -->
+    <!-- LOBBY: fill card + ready -->
     <section id="screen-lobby" class="screen" hidden>
-      <div class="card lobby-card">
-        <p class="eyebrow">Room ID</p>
-        <div class="room-id-row">
+      <div class="lobby-grid">
+
+        <div class="card setup-card">
+          <div class="card-head">
+            <h2>Fill your card</h2>
+            <span id="setup-progress" class="pill">0 / 25</span>
+          </div>
+          <p class="muted small">Tap squares in any order. Your 1st tap puts <strong>1</strong>, the 2nd puts <strong>2</strong>… up to <strong>25</strong>. Then press Ready.</p>
+
+          <div id="setup-board" class="board setup" role="grid" aria-label="Fill your 5 by 5 card"></div>
+
+          <div class="btn-row center-row">
+            <button id="btn-undo" class="btn btn-ghost" type="button">↩ Undo</button>
+            <button id="btn-clear" class="btn btn-ghost" type="button">🗑 Clear</button>
+            <button id="btn-autofill" class="btn btn-ghost" type="button">🎲 Auto-fill</button>
+          </div>
+          <button id="btn-ready" class="btn btn-primary btn-lg btn-block" type="button" disabled>✅ I'm ready</button>
+        </div>
+
+        <div class="card room-card">
+          <p class="eyebrow">Room ID</p>
           <div id="lobby-room-id" class="room-id" aria-live="polite">------</div>
-        </div>
-        <div class="btn-row center-row">
-          <button id="btn-copy-code" class="btn btn-ghost" type="button">📋 Copy ID</button>
-          <button id="btn-copy-link" class="btn btn-ghost" type="button">🔗 Copy invite link</button>
-        </div>
+          <div class="btn-row center-row">
+            <button id="btn-copy-code" class="btn btn-ghost" type="button">📋 Copy ID</button>
+            <button id="btn-copy-link" class="btn btn-ghost" type="button">🔗 Copy invite link</button>
+          </div>
 
-        <div class="players-head">
-          <h2>Players</h2>
-          <span id="lobby-count" class="pill">0 players</span>
-        </div>
-        <ul id="lobby-players" class="player-list" aria-live="polite"></ul>
+          <div class="players-head">
+            <h2>Players</h2>
+            <span id="lobby-count" class="pill">0 players</span>
+          </div>
+          <ul id="lobby-players" class="player-list" aria-live="polite"></ul>
 
-        <p id="lobby-hint" class="muted center-text"></p>
+          <p id="lobby-hint" class="muted center-text"></p>
 
-        <div class="btn-row center-row">
-          <button id="btn-start" class="btn btn-primary btn-lg" type="button" hidden>🎲 Start game</button>
-          <button id="btn-leave-lobby" class="btn btn-ghost" type="button">Leave room</button>
+          <div class="btn-row center-row">
+            <button id="btn-start" class="btn btn-primary btn-lg" type="button" hidden>🎲 Start game</button>
+            <button id="btn-leave-lobby" class="btn btn-ghost" type="button">Leave room</button>
+          </div>
         </div>
       </div>
     </section>
 
     <!-- GAME -->
-    <section id="screen-game" class="screen screen-wide" hidden>
-      <div class="game-layout">
+    <section id="screen-game" class="screen" hidden>
 
-        <!-- Called number + host controls -->
-        <div class="card call-panel">
+      <!-- Turn order bar (top) -->
+      <div class="card turn-bar">
+        <div class="turn-top">
+          <div id="turn-banner" class="turn-banner" aria-live="polite"></div>
           <div class="room-strip">
             <span>Room <strong id="game-room-id">------</strong></span>
             <span class="pill" id="game-round">Round 1</span>
           </div>
+        </div>
+        <ol id="turn-order" class="turn-order" aria-label="Turn order"></ol>
+      </div>
 
-          <div class="call-main">
-            <div id="current-ball" class="ball empty" data-col="0" aria-live="polite">
-              <span id="ball-letter" class="ball-letter">–</span>
-              <span id="ball-number" class="ball-number">?</span>
-            </div>
-            <div class="call-meta">
-              <p class="eyebrow">Latest number</p>
-              <p><strong id="call-count">0</strong> / 75 called</p>
-            </div>
-          </div>
+      <div class="game-layout">
 
-          <div id="host-controls" class="host-controls" hidden>
-            <button id="btn-call" class="btn btn-primary btn-lg" type="button">🎱 Call next number</button>
-            <div class="auto-row">
-              <label class="switch">
-                <input id="toggle-autocall" type="checkbox">
-                <span class="slider"></span>
-                <span class="switch-label">Auto-call every</span>
-              </label>
-              <select id="auto-speed" aria-label="Auto-call speed">
-                <option value="3">3 s</option>
-                <option value="5" selected>5 s</option>
-                <option value="8">8 s</option>
-                <option value="12">12 s</option>
-              </select>
-            </div>
+        <!-- LEFT: pick a number -->
+        <div class="card picker-panel">
+          <div class="card-head">
+            <h2>Pick a number</h2>
+            <span id="picker-turn" class="pill turn"></span>
           </div>
-          <p id="guest-note" class="muted small center-text" hidden>The host is calling the numbers…</p>
+          <div id="picker-grid" class="picker-grid" role="group" aria-label="Pick a number from 1 to 25"></div>
+          <p id="picker-note" class="muted small center-text"></p>
+          <button id="btn-random-pick" class="btn btn-accent btn-block" type="button" hidden>🎲 Random pick for current player</button>
         </div>
 
-        <!-- My board -->
+        <!-- CENTRE: my card -->
         <div class="card board-panel">
-          <div class="board-head">
+          <div class="card-head">
             <h2>Your card</h2>
-            <label class="switch" title="Automatically mark numbers as they are called">
-              <input id="toggle-auto" type="checkbox" checked>
-              <span class="slider"></span>
-              <span class="switch-label">Auto-mark</span>
-            </label>
+            <span id="lines-count" class="pill">0 lines</span>
           </div>
-
-          <div id="board-wrap">
-            <div class="bingo-heads" aria-hidden="true">
-              <span class="c0">B</span><span class="c1">I</span><span class="c2">N</span><span class="c3">G</span><span class="c4">O</span>
-            </div>
-            <div id="board" class="board" role="grid" aria-label="Your Bingo card"></div>
-            <p id="board-status" class="board-status" aria-live="polite"></p>
+          <div id="bingo-progress" class="bingo-progress" aria-label="Lines completed">
+            <span>B</span><span>I</span><span>N</span><span>G</span><span>O</span>
           </div>
-          <p id="spectator-note" class="spectator-note" hidden>
-            You joined after this round started, so you don't have a card. You'll get one in the next round.
-          </p>
+          <div id="board" class="board" role="grid" aria-label="Your Bingo card"></div>
+          <p id="last-pick" class="last-pick" aria-live="polite">Waiting for the first pick…</p>
         </div>
 
-        <!-- History, tracker, players -->
-        <div class="card info-panel">
-          <h2>Called numbers</h2>
-          <div id="history-list" class="history" aria-label="Called number history"></div>
-
-          <details class="tracker-wrap" open>
-            <summary>Number board</summary>
-            <div id="tracker" class="tracker"></div>
-          </details>
-
+        <!-- RIGHT: standings + history -->
+        <div class="card side-panel">
           <div class="players-head">
             <h2>Players</h2>
             <span id="game-count" class="pill">0</span>
           </div>
           <ul id="game-players" class="player-list compact"></ul>
+
+          <h2 class="mt">Picked numbers</h2>
+          <div id="history-list" class="history" aria-label="Picked numbers"></div>
 
           <div class="btn-row">
             <button id="btn-leave-game" class="btn btn-ghost" type="button">Leave game</button>
@@ -170,14 +160,14 @@
     </section>
   </main>
 
-  <!-- WINNER OVERLAY -->
+  <!-- RESULTS OVERLAY -->
   <div id="win-overlay" class="overlay" role="dialog" aria-modal="true" aria-labelledby="win-title" hidden>
     <canvas id="confetti" aria-hidden="true"></canvas>
     <div class="win-card">
       <div class="trophy" aria-hidden="true">🏆</div>
-      <h2 id="win-title">BINGO!</h2>
-      <p id="win-name" class="win-name"></p>
+      <h2 id="win-title">Game over!</h2>
       <p id="win-detail" class="muted"></p>
+      <ol id="podium" class="podium"></ol>
       <div class="btn-row center-row">
         <button id="btn-new-game" class="btn btn-primary btn-lg" type="button" hidden>🔄 New game</button>
         <button id="btn-leave-win" class="btn btn-ghost" type="button">Leave room</button>

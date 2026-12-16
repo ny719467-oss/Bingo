@@ -2,49 +2,46 @@
 
 Plain HTML + CSS + JavaScript. **No Firebase, no server, no login, no build step.**
 
+## How the game works
+
+1. **Join a room.** Enter your name, then create a room (you become the host) or join with a friend's Room ID.
+2. **Fill your own card.** An empty 5×5 grid opens. Tap squares in any order: your 1st tap puts **1**, the 2nd puts **2** … up to **25**. (Undo, Clear and Auto-fill buttons help.)
+3. **Press "I'm ready".** You can un-ready to change your card until the game starts.
+4. **Host starts** once every player (host included) is ready.
+5. **Random turn order.** The bar at the top shows who is 1st, 2nd, 3rd… and whose turn it is.
+6. **Pick a number.** On your turn, tap a number in the panel on the left. It is crossed off on **every** player's card.
+7. **Lines.** Every complete row, column or diagonal is a line and lights a letter of B-I-N-G-O. The first player to reach **5 lines** is 1st, the next is 2nd, then 3rd. If several players reach 5 lines on the same pick, the one with more lines ranks higher, then turn order.
+8. The game ends when the top 3 are decided (with 2 players, when the first finishes). The host can start a **New game**.
+
+If a player is away on their turn, the host gets a **Random pick** button, and an offline player's turn is skipped automatically after 10 seconds. Other players' cards stay secret.
+
 ## Put it online (GitHub Pages, free)
 
-1. Create a new GitHub repository and upload **all files in this folder** (keep the `css/` and `js/` folders; `index.html` must be at the top level of the repo).
-2. Repo **Settings → Pages → Build and deployment → Source: "Deploy from a branch"**, branch `main`, folder `/ (root)` → **Save**.
-3. After about a minute your game is live at `https://YOUR-NAME.github.io/REPO-NAME/`.
+Push all files to a public GitHub repo, then **Settings → Pages → Deploy from a branch → `main` / `(root)`**. `index.html` must be at the top level of the repo.
 
-Share that link. Anyone can play on phone, tablet or desktop.
+## How multiplayer works without a backend
 
-## How to play
-
-1. Enter your name → **Create a room** (you are the host) or enter a friend's Room ID → **Join**.
-2. Share the Room ID or the **invite link**.
-3. Host presses **Start game** (needs 2+ players). Everyone gets a different random card.
-4. Host presses **Call next number** or turns on **Auto-call**. Numbers appear on every screen.
-5. Auto-mark is on by default; switch it off to tap numbers yourself (uncalled numbers can't be marked).
-6. First complete row, column or diagonal wins. The host can start a **New game**.
-
-## How it works without a backend
-
-The **host's browser is the game server**. Players connect directly to it over WebRTC. The free public PeerJS service is used only to introduce the browsers to each other, and it needs no account. The Room ID is the host's connection ID. Each player is identified by a random ID stored in their browser.
-
-Because of this:
+The **host's browser is the game server**. Players connect directly to it over WebRTC. The free public PeerJS service is used only to introduce browsers to each other (no account needed). The Room ID is the host's connection ID.
 
 - **The host must keep their tab open** (and their phone awake). If the host leaves, the room closes.
 - Players who refresh or lose connection rejoin their card automatically.
-- Games are not stored anywhere; closing the host's tab ends the room.
-- Rarely, strict school/office networks or some mobile carriers block direct WebRTC connections. Players then see "Could not reach the host". A different network (e.g. phone hotspot) fixes it.
+- Rarely, strict school/office networks block direct WebRTC connections ("Could not reach the host"). A phone hotspot fixes it.
 
 ## Files
 
 ```
 index.html        all screens
-css/style.css     styling and animations
-js/main.js        app controller
-js/host.js        game rules/server logic (runs in the host's browser)
+css/style.css     styling, full-page responsive layout
+js/main.js        app controller (screens, events)
+js/host.js        game rules / server logic (runs in the host's browser)
 js/db.js          networking (PeerJS / WebRTC)
-js/game.js        boards, lines, win checks
+js/game.js        card validation, lines, settings
 js/ui.js          rendering, confetti
 js/sound.js       sound effects + voice announcer
 ```
 
-Settings (min/max players) are at the top of `js/game.js`. Set `MIN_PLAYERS` to `1` to test alone.
+Settings are at the top of `js/game.js`: `MIN_PLAYERS` (default 2; set 1 to test alone), `MAX_PLAYERS`, `LINES_TO_WIN`, `PODIUM`.
 
 ## Testing locally
 
-ES modules need a web server (not `file://`): run `python3 -m http.server 8080` in this folder and open `http://localhost:8080`. Open it in two browsers (or one normal + one private window) to play against yourself.
+ES modules need a web server (not `file://`): run `python3 -m http.server 8080` here and open `http://localhost:8080` in two browsers (or one normal + one private window).
