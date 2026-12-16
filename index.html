@@ -113,6 +113,10 @@
           </div>
         </div>
         <ol id="turn-order" class="turn-order" aria-label="Turn order"></ol>
+        <div class="rank-strip">
+          <span class="eyebrow">Rankings</span>
+          <ol id="top-ranks" class="top-ranks" aria-label="Top three"></ol>
+        </div>
       </div>
 
       <div class="game-layout">
@@ -131,9 +135,10 @@
         <!-- CENTRE: my card -->
         <div class="card board-panel">
           <div class="card-head">
-            <h2>Your card</h2>
+            <h2 id="board-title">Your card</h2>
             <span id="lines-count" class="pill">0 lines</span>
           </div>
+          <button id="btn-my-card" class="btn btn-ghost btn-block" type="button" hidden>↩ Back to my card</button>
           <div id="bingo-progress" class="bingo-progress" aria-label="Lines completed">
             <span>B</span><span>I</span><span>N</span><span>G</span><span>O</span>
           </div>
@@ -147,6 +152,7 @@
             <h2>Players</h2>
             <span id="game-count" class="pill">0</span>
           </div>
+          <p class="muted small">Tap a player to see their card.</p>
           <ul id="game-players" class="player-list compact"></ul>
 
           <h2 class="mt">Picked numbers</h2>
@@ -162,7 +168,6 @@
 
   <!-- RESULTS OVERLAY -->
   <div id="win-overlay" class="overlay" role="dialog" aria-modal="true" aria-labelledby="win-title" hidden>
-    <canvas id="confetti" aria-hidden="true"></canvas>
     <div class="win-card">
       <div class="trophy" aria-hidden="true">🏆</div>
       <h2 id="win-title">Game over!</h2>
@@ -176,6 +181,8 @@
     </div>
   </div>
 
+  <div id="cheer" class="cheer" role="status" hidden></div>
+  <canvas id="confetti" aria-hidden="true"></canvas>
   <div id="toasts" class="toasts" aria-live="polite"></div>
 
   <script type="module" src="js/main.js"></script>

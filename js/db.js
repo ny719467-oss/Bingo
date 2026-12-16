@@ -314,7 +314,6 @@ export async function leaveRoom() {
 
 /** Sends my finished 5x5 card (numbers 1-25 each once) and marks me ready. */
 export const setReady = (board) => request('ready', { board });
-export const setNotReady = () => request('unready');
 export const startGame = () => request('start');
 /** On my turn: pick a number 1-25 that has not been picked yet. */
 export const pickNumber = (number) => request('pick', { number });

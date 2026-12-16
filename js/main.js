@@ -41,6 +41,8 @@ const state = {
   lastPickText: null,
   shownResultKey: null,
   picking: false,
+  viewUid: null,         // whose card is shown in the centre (null = mine)
+  rankSeen: null,        // how many finishers we have already celebrated
 };
 
 /* ------------------------------------------------------------------ */
@@ -216,6 +218,7 @@ async function leaveRoom({ silent = false } = {}) {
   Object.assign(state, {
     roomId: null, room: null, round: null, boardKey: null, seenCalls: null,
     prevTurn: null, lastPickText: null, shownResultKey: null, draft: emptyDraft(), draftKey: null,
+    viewUid: null, rankSeen: null,
   });
   drop(SESSION_KEY);
   history.replaceState(null, '', location.pathname);
@@ -342,14 +345,15 @@ function onAutoFill() {
   refreshSetup();
 }
 
+/** "Ready to Go": sends the card to the host and locks it for good. */
 async function onReadyToggle() {
   const me = myPlayer();
-  if (!me) return;
+  if (!me || me.ready) return;
+  if (state.draft.filter(Boolean).length !== G.CELLS) return;
   const btn = $('btn-ready');
   ui.setBusy(btn, true);
   try {
-    if (me.ready) await db.setNotReady();
-    else await db.setReady(state.draft);
+    await db.setReady(state.draft);
     sound.click();
   } catch (err) {
     sound.error();
@@ -367,7 +371,6 @@ function renderGame(room, players) {
   const calledSet = new Set(calls);
   const finished = room.status === 'finished';
   const isHost = room.hostId === state.uid;
-  const me = players.find((p) => p.uid === state.uid);
   const byUid = new Map(players.map((p) => [p.uid, p]));
   const ranking = arr(room.ranking);
   const order = arr(room.order);
@@ -387,23 +390,28 @@ function renderGame(room, players) {
     state.prevTurn = null;
     state.lastPickText = null;
     state.shownResultKey = null;
+    state.rankSeen = null;
+    state.viewUid = null;
     ui.hideResults();
   }
 
-  /* ---- My card ---- */
-  if (me && me.board) {
-    const key = `${room.round}:${me.board.join(',')}`;
-    if (state.boardKey !== key) { ui.buildBoard(me.board); state.boardKey = key; }
-    const done = G.completedLines(me.board, calledSet);
-    ui.updateBoard(me.board, calledSet, new Set(done.flat()));
+  /* ---- Centre card: mine, or the player I tapped ---- */
+  const viewUid = state.viewUid && byUid.get(state.viewUid)?.board ? state.viewUid : state.uid;
+  const viewed = byUid.get(viewUid);
+  if (viewed && viewed.board) {
+    const key = `${room.round}:${viewUid}:${viewed.board.join(',')}`;
+    if (state.boardKey !== key) { ui.buildBoard(viewed.board); state.boardKey = key; }
+    const done = G.completedLines(viewed.board, calledSet);
+    ui.updateBoard(viewed.board, calledSet, new Set(done.flat()));
     ui.renderProgress(done.length);
+    ui.setBoardOwner({ name: viewed.name, isMe: viewUid === state.uid });
   }
 
   /* ---- Turn bar ---- */
   let banner;
   if (finished) banner = '🏁 Game over!';
-  else if (myRank) banner = `🏅 You finished ${ordinal(myRank)}! Watching the rest…`;
   else if (myTurn) banner = '🎯 Your turn! Pick a number from the left.';
+  else if (myRank) banner = `🏅 You are ${ordinal(myRank)}! ${turnPlayer ? `${turnPlayer.name} is choosing…` : ''}`;
   else banner = turnPlayer ? `⏳ ${turnPlayer.name} is choosing a number…` : 'Waiting…';
 
   ui.renderTurnBar({
@@ -415,8 +423,9 @@ function renderGame(room, players) {
       rank: rankOf(uid),
     })),
     banner,
-    myTurn: myTurn && !myRank,
+    myTurn,
   });
+  ui.renderTopRanks(ranking.filter((r) => r.completed));
 
   /* ---- Picker (left) ---- */
   ui.renderPicker({
@@ -446,10 +455,25 @@ function renderGame(room, players) {
   }
   state.prevTurn = room.turn || '';
 
+  /* ---- Someone just reached 5 lines: announce their position ---- */
+  const finishers = ranking.filter((r) => r.completed);
+  if (state.rankSeen !== null && !finished) {
+    finishers.slice(state.rankSeen).forEach((r) => {
+      const pos = ranking.indexOf(r) + 1;
+      if (r.uid === state.uid) {
+        ui.showCheer(`🎉 Congratulations! You are ${ordinal(pos)}!`);
+        sound.win();
+      } else {
+        ui.toast(`${['🥇', '🥈', '🥉'][pos - 1] || '🏅'} ${r.name} completed 5 lines and is ${ordinal(pos)}!`, 'success', 4000);
+      }
+    });
+  }
+  state.rankSeen = finishers.length;
+
   /* ---- History + standings ---- */
   ui.renderHistory(calls);
   const rows = players
-    .map((p) => ({ ...p, rank: rankOf(p.uid) }))
+    .map((p) => ({ ...p, rank: rankOf(p.uid), selected: p.uid === viewUid }))
     .sort((a, b) => (a.rank && b.rank ? a.rank - b.rank : a.rank ? -1 : b.rank ? 1 : b.lines - a.lines || a.joinedAt - b.joinedAt));
   ui.renderStandings({ rows, hostId: room.hostId, uid: state.uid });
 
@@ -579,6 +603,16 @@ function wireEvents() {
     if (b && !b.disabled) onPick(Number(b.dataset.n));
   });
   $('btn-random-pick').addEventListener('click', onRandomPick);
+  $('game-players').addEventListener('click', (e) => {
+    const li = e.target.closest('li[data-uid]');
+    if (!li || !state.room) return;
+    state.viewUid = li.dataset.uid === state.uid ? null : li.dataset.uid; // tap again to go back
+    renderGame(state.room, playersOf(state.room));
+  });
+  $('btn-my-card').addEventListener('click', () => {
+    state.viewUid = null;
+    if (state.room) renderGame(state.room, playersOf(state.room));
+  });
   $('btn-leave-game').addEventListener('click', () => {
     if (confirm('Leave the game? You can rejoin later with the same Room ID.')) leaveRoom();
   });

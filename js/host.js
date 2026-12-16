@@ -91,7 +91,8 @@ export class HostRoom {
         connected: p.conns.size > 0,
         ready: p.ready,
         lines: G.completedLines(p.board, called).length,
-        board: uid === forUid ? p.board : null,
+        // Cards stay private while being filled; once the game starts every grid is locked and visible to all.
+        board: uid === forUid || this.status !== 'lobby' ? p.board : null,
       };
     }
     return {
@@ -123,16 +124,14 @@ export class HostRoom {
 
   isRanked(uid) { return this.ranking.some((r) => r.uid === uid); }
 
-  /** Moves the turn to the next player who has not finished (online players first). */
+  /** Moves the turn to the next player in the random order (online players first). */
   advanceTurn() {
     const order = this.order;
-    const waiting = order.filter((u) => !this.isRanked(u));
-    if (!waiting.length) { this.turn = null; return; }
+    if (!order.length) { this.turn = null; return; }
     const at = order.indexOf(this.turn);
     for (const requireOnline of [true, false]) {
       for (let k = 1; k <= order.length; k++) {
         const uid = order[(at + k + order.length) % order.length];
-        if (this.isRanked(uid)) continue;
         if (requireOnline && this.players.get(uid).conns.size === 0) continue;
         this.turn = uid;
         return;
@@ -180,7 +179,8 @@ export class HostRoom {
       this.ranking.push({ uid: f.u, name: this.players.get(f.u).name, lines: f.lines, completed: true });
     }
 
-    const podiumSize = Math.min(G.PODIUM, this.order.length - 1);
+    // Runs until 1st, 2nd and 3rd are decided (or every player has finished, if fewer than 3 play).
+    const podiumSize = Math.min(G.PODIUM, this.order.length);
     if (this.ranking.length >= podiumSize || this.calls.length >= G.MAX_NUMBER) this.finish(called);
     else this.advanceTurn();
   }
@@ -277,23 +277,14 @@ export class HostRoom {
         return {};
       },
 
-      /** Player finished filling their card and is ready to go. */
+      /** Player finished filling their card: it is locked and cannot be changed again this round. */
       ready(s, m) {
         const p = this.me(s);
         if (this.status !== 'lobby') throw new Fail('BAD_STATE', 'The game has already started.');
+        if (p.ready) throw new Fail('LOCKED', 'Your card is already locked.');
         if (!G.isValidBoard(m.board)) throw new Fail('BAD_BOARD', 'Fill all 25 squares first.');
         p.board = m.board.map(Number);
         p.ready = true;
-        this.broadcast();
-        return {};
-      },
-
-      /** Player wants to change their card again. */
-      unready(s) {
-        const p = this.me(s);
-        if (this.status !== 'lobby') throw new Fail('BAD_STATE', 'The game has already started.');
-        p.ready = false;
-        p.board = null;
         this.broadcast();
         return {};
       },

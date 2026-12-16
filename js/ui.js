@@ -68,7 +68,7 @@ export function setSoundIcon(muted) {
 function playerRow(p, { hostId, uid, extra = '' }) {
   const initial = esc([...p.name][0] || '?').toUpperCase();
   return `
-    <li class="player-item ${p.connected ? '' : 'offline'} ${p.rank === 1 ? 'winner' : ''}">
+    <li class="player-item ${p.connected ? '' : 'offline'} ${p.rank === 1 ? 'winner' : ''} ${p.selected ? 'selected' : ''}" data-uid="${esc(p.uid)}">
       <span class="avatar" style="--h:${hue(p.uid)}" aria-hidden="true">${initial}</span>
       <span class="pname">${esc(p.name)}</span>
       ${p.uid === hostId ? '<span class="tag host">HOST</span>' : ''}
@@ -92,7 +92,7 @@ export function renderLobby({ roomId, players, hostId, uid, minPlayers }) {
   $('lobby-count').textContent = `${players.length} player${players.length === 1 ? '' : 's'}`;
   $('lobby-players').innerHTML = players.map((p) => playerRow(p, {
     hostId, uid,
-    extra: `<span class="status ${p.ready ? 'ok' : ''}">${p.ready ? '✅ Ready' : '✏️ Filling card'}</span>`,
+    extra: `<span class="status ${p.ready ? 'ok' : ''}">${p.ready ? '✅ READY' : '✏️ Filling card'}</span>`,
   })).join('');
 
   const startBtn = $('btn-start');
@@ -143,8 +143,8 @@ export function renderSetup({ draft, ready }) {
   $('btn-clear').disabled = ready || placed === 0;
   $('btn-autofill').disabled = ready || placed === CELLS;
   const btn = $('btn-ready');
-  btn.disabled = !ready && placed !== CELLS;
-  btn.textContent = ready ? '↩ Not ready — edit my card' : (placed === CELLS ? "✅ I'm ready" : `Fill ${CELLS - placed} more square${CELLS - placed === 1 ? '' : 's'}`);
+  btn.disabled = ready || placed !== CELLS;
+  btn.textContent = ready ? '✅ READY — card locked' : (placed === CELLS ? '✅ Ready to Go' : `Fill ${CELLS - placed} more square${CELLS - placed === 1 ? '' : 's'}`);
   btn.classList.toggle('btn-primary', !ready);
   btn.classList.toggle('btn-ghost', ready);
 }
@@ -181,9 +181,37 @@ export function renderTurnBar({ entries, banner, myTurn }) {
     </li>`).join('');
 }
 
+/** Top-3 strip: entries = completed finishers in order. */
+export function renderTopRanks(entries) {
+  $('top-ranks').innerHTML = [0, 1, 2].map((i) => {
+    const e = entries[i];
+    return `<li class="rank-slot ${e ? 'filled' : ''}"><span class="medal">${MEDALS[i]}</span><span class="rank-name">${e ? esc(e.name) : '—'}</span></li>`;
+  }).join('');
+}
+
 /* ------------------------------------------------------------------ */
-/* Game: my card                                                       */
+/* Game: the grid in the centre (mine, or another player's)            */
 /* ------------------------------------------------------------------ */
+
+/** Title above the centre grid; shows "Back to my card" when looking at someone else. */
+export function setBoardOwner({ name, isMe }) {
+  $('board-title').textContent = isMe ? 'Your card' : `${name}'s card`;
+  $('btn-my-card').hidden = isMe;
+}
+
+/** A big celebratory banner + confetti burst (auto-hides). */
+let cheerTimer = null;
+export function showCheer(text) {
+  const el = $('cheer');
+  el.textContent = text;
+  el.hidden = false;
+  el.classList.remove('in');
+  void el.offsetWidth;
+  el.classList.add('in');
+  startConfetti(3500);
+  clearTimeout(cheerTimer);
+  cheerTimer = setTimeout(() => { el.hidden = true; }, 4500);
+}
 
 export function buildBoard(board) {
   const el = $('board');
@@ -272,7 +300,7 @@ export function renderStandings({ rows, hostId, uid }) {
     const lit = Math.min(5, r.lines);
     const letters = BINGO.map((l, i) => `<i class="${i < lit ? 'lit' : ''}">${l}</i>`).join('');
     const rank = r.rank ? `<span class="rank">${MEDALS[r.rank - 1] || ordinal(r.rank)}</span>` : '';
-    return playerRow(r, { hostId, uid, extra: `<span class="mini-bingo" title="${r.lines} lines">${letters}</span>${rank}` });
+    return playerRow(r, { hostId, uid, extra: `<span class="mini-bingo" title="${r.lines} lines">${letters}</span><span class="lines-num"><b>${r.lines}</b> line${r.lines === 1 ? '' : 's'}</span>${rank}` });
   }).join('');
 }
 
@@ -288,9 +316,9 @@ export function showResults({ standings, myRank, detail }) {
   $('win-detail').textContent = detail;
   $('podium').innerHTML = standings.map((s, i) => `
     <li class="podium-row place-${i + 1}">
-      <span class="medal">${MEDALS[i] || i + 1}</span>
+      <span class="medal">${MEDALS[i] || (s.completed ? i + 1 : '–')}</span>
       <span class="pname">${esc(s.name)}</span>
-      <span class="away ${s.completed ? 'hot' : ''}">${s.completed ? '5 lines ✔' : `${s.lines} line${s.lines === 1 ? '' : 's'}`}</span>
+      <span class="away ${s.completed ? 'hot' : ''}">${s.completed ? `${s.lines} lines ✔` : `${s.lines} line${s.lines === 1 ? '' : 's'} · not ranked`}</span>
     </li>`).join('');
   $('win-overlay').hidden = false;
   startConfetti();
@@ -306,7 +334,7 @@ export function hideResults() {
   stopConfetti();
 }
 
-function startConfetti() {
+function startConfetti(duration = 9000) {
   stopConfetti();
   const canvas = $('confetti');
   const ctx = canvas.getContext('2d');
@@ -325,7 +353,7 @@ function startConfetti() {
     ctx.clearRect(0, 0, canvas.width, canvas.height);
     for (const p of pieces) {
       p.x += p.vx; p.y += p.vy; p.rot += p.vr;
-      if (p.y > canvas.height + 20 && now - start < 6000) { p.y = -20; p.x = Math.random() * canvas.width; }
+      if (p.y > canvas.height + 20 && now - start < duration * 0.66) { p.y = -20; p.x = Math.random() * canvas.width; }
       ctx.save();
       ctx.translate(p.x, p.y);
       ctx.rotate(p.rot);
@@ -333,7 +361,7 @@ function startConfetti() {
       ctx.fillRect(-p.w / 2, -p.h / 2, p.w, p.h);
       ctx.restore();
     }
-    if (now - start < 9000) confettiRaf = requestAnimationFrame(frame);
+    if (now - start < duration) confettiRaf = requestAnimationFrame(frame);
     else ctx.clearRect(0, 0, canvas.width, canvas.height);
   };
   confettiRaf = requestAnimationFrame(frame);

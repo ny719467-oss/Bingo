@@ -6,12 +6,13 @@ Plain HTML + CSS + JavaScript. **No Firebase, no server, no login, no build step
 
 1. **Join a room.** Enter your name, then create a room (you become the host) or join with a friend's Room ID.
 2. **Fill your own card.** An empty 5×5 grid opens. Tap squares in any order: your 1st tap puts **1**, the 2nd puts **2** … up to **25**. (Undo, Clear and Auto-fill buttons help.)
-3. **Press "I'm ready".** You can un-ready to change your card until the game starts.
+3. **Press "Ready to Go".** Your card is then locked and shows READY next to your name. Cards stay private until the game starts, then everyone's grid is locked and visible.
 4. **Host starts** once every player (host included) is ready.
 5. **Random turn order.** The bar at the top shows who is 1st, 2nd, 3rd… and whose turn it is.
 6. **Pick a number.** On your turn, tap a number in the panel on the left. It is crossed off on **every** player's card.
 7. **Lines.** Every complete row, column or diagonal is a line and lights a letter of B-I-N-G-O. The first player to reach **5 lines** is 1st, the next is 2nd, then 3rd. If several players reach 5 lines on the same pick, the one with more lines ranks higher, then turn order.
-8. The game ends when the top 3 are decided (with 2 players, when the first finishes). The host can start a **New game**.
+8. Players who qualify keep taking their turns but never get a second rank. The game ends when 1st, 2nd and 3rd are decided (or when every player has finished, if fewer than 3 play). A final leaderboard is shown and the host can **Restart**: everyone fills a fresh card and gets a new random turn order.
+9. Tap any player in the list on the right to view their card in the centre. Completed lines are highlighted in gold, and a congratulation message appears when someone reaches 5 lines.
 
 If a player is away on their turn, the host gets a **Random pick** button, and an offline player's turn is skipped automatically after 10 seconds. Other players' cards stay secret.
 
