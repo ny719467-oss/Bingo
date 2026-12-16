@@ -9,12 +9,12 @@ Plain HTML + CSS + JavaScript. **No Firebase, no server, no login, no build step
 3. **Press "Ready to Go".** Your card is then locked and shows READY next to your name. Cards stay private until the game starts, then everyone's grid is locked and visible.
 4. **Host starts** once every player (host included) is ready.
 5. **Random turn order.** The bar at the top shows who is 1st, 2nd, 3rd… and whose turn it is.
-6. **Pick a number.** On your turn, tap a number in the panel on the left. It is crossed off on **every** player's card.
+6. **Pick a number.** On your turn, tap any unpicked number on your own card (they glow gold). It is crossed off on **every** player's card.
 7. **Lines.** Every complete row, column or diagonal is a line and lights a letter of B-I-N-G-O. The first player to reach **5 lines** is 1st, the next is 2nd, then 3rd. If several players reach 5 lines on the same pick, the one with more lines ranks higher, then turn order.
 8. Players who qualify keep taking their turns but never get a second rank. The game ends when 1st, 2nd and 3rd are decided (or when every player has finished, if fewer than 3 play). A final leaderboard is shown and the host can **Restart**: everyone fills a fresh card and gets a new random turn order.
 9. Tap any player in the list on the right to view their card in the centre. Completed lines are highlighted in gold, and a congratulation message appears when someone reaches 5 lines.
 
-If a player is away on their turn, the host gets a **Random pick** button, and an offline player's turn is skipped automatically after 10 seconds. Other players' cards stay secret.
+If a player is away on their turn, the host gets a **Skip turn (random pick)** button in the top bar, and an offline player's turn is skipped automatically after 10 seconds. Other players' cards stay secret.
 
 ## Put it online (GitHub Pages, free)
 

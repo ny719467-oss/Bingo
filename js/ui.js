@@ -3,7 +3,7 @@
  * main.js decides *what* to show; this file decides *how* it looks.
  */
 
-import { SIZE, CELLS, MAX_NUMBER, BINGO } from './game.js';
+import { SIZE, CELLS, BINGO } from './game.js';
 
 const $ = (id) => document.getElementById(id);
 const colOf = (i) => i % SIZE; // column of a cell index → picks the colour
@@ -217,9 +217,12 @@ export function buildBoard(board) {
   const el = $('board');
   el.innerHTML = '';
   board.forEach((n, i) => {
-    const d = document.createElement('div');
+    const d = document.createElement('button');
+    d.type = 'button';
     d.className = 'cell filled';
     d.dataset.col = colOf(i);
+    d.dataset.index = i;
+    d.dataset.n = n;
     d.setAttribute('role', 'gridcell');
     d.innerHTML = `<span>${n}</span>`;
     el.appendChild(d);
@@ -227,11 +230,12 @@ export function buildBoard(board) {
 }
 
 /** Marks every picked number; gold-highlights cells that belong to a completed line. */
-export function updateBoard(board, calledSet, lineCells) {
+export function updateBoard(board, calledSet, lineCells, canPick = false) {
   const cells = $('board').children;
   for (let i = 0; i < cells.length; i++) {
     const marked = calledSet.has(board[i]);
     cells[i].classList.toggle('marked', marked);
+    cells[i].classList.toggle('pickable', canPick && !marked);
     cells[i].classList.toggle('line', lineCells.has(i));
     cells[i].setAttribute('aria-label', `${board[i]}${marked ? ', picked' : ''}`);
   }
@@ -252,29 +256,8 @@ export function renderLastPick(text) {
 }
 
 /* ------------------------------------------------------------------ */
-/* Game: number picker (left)                                          */
+/* Game: history                                                       */
 /* ------------------------------------------------------------------ */
-
-/** 25 buttons laid out 5 per row, in numeric order. */
-export function buildPicker() {
-  let html = '';
-  for (let n = 1; n <= MAX_NUMBER; n++) {
-    html += `<button type="button" class="pick" data-n="${n}" data-col="${(n - 1) % SIZE}" aria-label="Pick ${n}">${n}</button>`;
-  }
-  $('picker-grid').innerHTML = html;
-}
-
-export function renderPicker({ calledSet, canPick, turnLabel, note }) {
-  const turn = $('picker-turn');
-  turn.textContent = turnLabel;
-  turn.classList.toggle('mine', canPick);
-  $('picker-note').textContent = note;
-  $('picker-grid').querySelectorAll('.pick').forEach((b) => {
-    const called = calledSet.has(Number(b.dataset.n));
-    b.classList.toggle('called', called);
-    b.disabled = called || !canPick;
-  });
-}
 
 export function renderHistory(calls) {
   const box = $('history-list');
@@ -283,10 +266,25 @@ export function renderHistory(calls) {
     `<span class="chip ${i === 0 ? 'latest' : ''}" data-col="${(n - 1) % SIZE}">${n}</span>`).join('');
 }
 
+/** Host-only fallback for a player who is away. */
 export function setRandomPick({ visible, label }) {
   const b = $('btn-random-pick');
   b.hidden = !visible;
   if (label) b.textContent = label;
+}
+
+export function setBoardHint(text, hot = false) {
+  const el = $('board-hint');
+  el.textContent = text;
+  el.classList.toggle('hot', hot);
+}
+
+export function shakeCell(index) {
+  const c = $('board').children[index];
+  if (!c) return;
+  c.classList.remove('shake');
+  void c.offsetWidth;
+  c.classList.add('shake');
 }
 
 /* ------------------------------------------------------------------ */

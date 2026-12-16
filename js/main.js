@@ -93,7 +93,6 @@ const arr = (v) => (v ? Object.values(v) : []);
 async function boot() {
   ui.setSoundIcon(sound.isMuted());
   ui.buildSetupBoard();
-  ui.buildPicker();
   wireEvents();
 
   // Pre-fill name + room code (invite links look like  ?room=ABC123)
@@ -402,7 +401,7 @@ function renderGame(room, players) {
     const key = `${room.round}:${viewUid}:${viewed.board.join(',')}`;
     if (state.boardKey !== key) { ui.buildBoard(viewed.board); state.boardKey = key; }
     const done = G.completedLines(viewed.board, calledSet);
-    ui.updateBoard(viewed.board, calledSet, new Set(done.flat()));
+    ui.updateBoard(viewed.board, calledSet, new Set(done.flat()), myTurn && viewUid === state.uid);
     ui.renderProgress(done.length);
     ui.setBoardOwner({ name: viewed.name, isMe: viewUid === state.uid });
   }
@@ -410,7 +409,7 @@ function renderGame(room, players) {
   /* ---- Turn bar ---- */
   let banner;
   if (finished) banner = '🏁 Game over!';
-  else if (myTurn) banner = '🎯 Your turn! Pick a number from the left.';
+  else if (myTurn) banner = '🎯 Your turn! Tap a number on your card.';
   else if (myRank) banner = `🏅 You are ${ordinal(myRank)}! ${turnPlayer ? `${turnPlayer.name} is choosing…` : ''}`;
   else banner = turnPlayer ? `⏳ ${turnPlayer.name} is choosing a number…` : 'Waiting…';
 
@@ -427,16 +426,14 @@ function renderGame(room, players) {
   });
   ui.renderTopRanks(ranking.filter((r) => r.completed));
 
-  /* ---- Picker (left) ---- */
-  ui.renderPicker({
-    calledSet,
-    canPick: myTurn,
-    turnLabel: finished ? 'Game over' : myTurn ? '👉 Your turn!' : turnPlayer ? `${turnPlayer.name}'s turn` : '—',
-    note: finished ? '' : myTurn ? 'Tap any number that is not crossed out.' : 'Wait for your turn.',
-  });
+  /* ---- Hint under the card + host-only skip button ---- */
+  ui.setBoardHint(
+    finished ? '' : myTurn ? (viewUid === state.uid ? '👆 Tap any number on your card that is not picked yet.' : 'Tap "Back to my card" to make your pick.') : 'Wait for your turn.',
+    myTurn && !finished,
+  );
   ui.setRandomPick({
     visible: isHost && !finished && !!turnPlayer,
-    label: turnPlayer ? `🎲 Random pick for ${turnPlayer.name}` : null,
+    label: turnPlayer ? `🎲 Skip ${turnPlayer.name}'s turn` : null,
   });
 
   /* ---- New pick: sound + message + turn alert ---- */
@@ -513,7 +510,19 @@ async function onStartGame() {
   }
 }
 
-/** The player whose turn it is taps a number on the left. */
+/** Tapping a number on the card: picks it if it is my turn, my card and the number is still free. */
+function onCardTap(n, index) {
+  const room = state.room;
+  if (!room || room.status !== 'playing') return;
+  const called = new Set(callsOf(room));
+  const viewingOther = state.viewUid && state.viewUid !== state.uid;
+  if (viewingOther) { ui.toast('That is another player\'s card. Go back to your card to pick.', 'info', 2200); return; }
+  if (called.has(n)) { sound.error(); ui.shakeCell(index); ui.toast('That number is already picked.', 'error', 1600); return; }
+  if (room.turn !== state.uid) { sound.error(); ui.shakeCell(index); ui.toast('Wait for your turn.', 'error', 1600); return; }
+  onPick(n);
+}
+
+/** The player whose turn it is picks a number. */
 async function onPick(n) {
   if (state.picking) return;
   state.picking = true;
@@ -598,9 +607,10 @@ function wireEvents() {
   $('btn-leave-lobby').addEventListener('click', () => leaveRoom());
 
   // Game
-  $('picker-grid').addEventListener('click', (e) => {
-    const b = e.target.closest('.pick');
-    if (b && !b.disabled) onPick(Number(b.dataset.n));
+  // Game: on your turn, tap a number on your own card to pick it.
+  $('board').addEventListener('click', (e) => {
+    const cell = e.target.closest('.cell');
+    if (cell) onCardTap(Number(cell.dataset.n), Number(cell.dataset.index));
   });
   $('btn-random-pick').addEventListener('click', onRandomPick);
   $('game-players').addEventListener('click', (e) => {

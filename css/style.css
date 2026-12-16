@@ -284,25 +284,9 @@ input[type='text']:focus { outline: none; border-color: var(--gold); box-shadow:
 .turn-chip.current .turn-no { background: var(--gold); color: #3b2600; }
 
 /* ---------- Game: 3 panels ---------- */
-.game-layout { display: grid; gap: var(--pad); grid-template-columns: minmax(250px, 320px) minmax(0, 1fr) minmax(260px, 340px); align-items: start; }
-.picker-panel { grid-column: 1; }
-.board-panel { grid-column: 2; }
-.side-panel { grid-column: 3; }
-
-.picker-grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; margin-top: 12px; }
-.pick {
-  --col: var(--c0);
-  aspect-ratio: 1; font: 700 clamp(1rem, 2.2vw, 1.25rem) var(--font-display); color: #fff; cursor: pointer; padding: 0; border-radius: 12px;
-  background: rgba(0, 0, 0, .3); border: 2px solid color-mix(in srgb, var(--col) 75%, #fff);
-  transition: transform .12s, background .15s, opacity .2s;
-}
-.pick[data-col='1'] { --col: var(--c1); } .pick[data-col='2'] { --col: var(--c2); }
-.pick[data-col='3'] { --col: var(--c3); } .pick[data-col='4'] { --col: var(--c4); }
-.pick:not(:disabled):hover { background: var(--col); transform: scale(1.1); }
-.pick:disabled { cursor: not-allowed; opacity: .5; }
-.pick.called { background: var(--col); border-color: transparent; opacity: .35; text-decoration: line-through; }
-.picker-panel .btn-block { margin-top: 12px; }
-#picker-note { margin-top: 10px; min-height: 1.3em; }
+.game-layout { display: grid; gap: var(--pad); grid-template-columns: minmax(0, 1fr) minmax(280px, 380px); align-items: start; }
+.board-panel { grid-column: 1; }
+.side-panel { grid-column: 2; }
 
 .history { display: flex; flex-wrap: wrap; gap: 6px; min-height: 36px; }
 .chip { --col: var(--c0); font: 600 .85rem var(--font-display); padding: 5px 10px; border-radius: 99px; background: color-mix(in srgb, var(--col) 70%, #000); border: 1px solid color-mix(in srgb, var(--col) 80%, #fff); }
@@ -323,23 +307,12 @@ input[type='text']:focus { outline: none; border-color: var(--gold); box-shadow:
 .podium-row.place-1 { background: rgba(255, 209, 102, .25); border: 1px solid var(--gold); font-size: 1.15rem; }
 
 /* ---------- Responsive ---------- */
-/* Tablet: picker + card side by side, players underneath */
-@media (max-width: 1000px) {
-  .game-layout { grid-template-columns: minmax(230px, 300px) minmax(0, 1fr); }
-  .picker-panel { grid-column: 1; grid-row: 1; }
-  .board-panel { grid-column: 2; grid-row: 1; }
-  .side-panel { grid-column: 1 / -1; grid-row: 2; }
-}
 
 /* Phone and small tablets: everything in one column, card first */
 @media (max-width: 760px) {
   .lobby-grid { grid-template-columns: 1fr; }
   .game-layout { grid-template-columns: 1fr; }
-  .board-panel, .picker-panel, .side-panel { grid-column: 1; grid-row: auto; }
-  .board-panel { order: 1; }
-  .picker-panel { order: 2; }
-  .side-panel { order: 3; }
-  .picker-grid { max-width: 420px; margin-left: auto; margin-right: auto; }
+  .board-panel, .side-panel { grid-column: 1; }
 }
 
 @media (max-width: 420px) {
@@ -373,10 +346,6 @@ input[type='text']:focus { outline: none; border-color: var(--gold); box-shadow:
 #game-players .player-item.selected { border-color: var(--gold); background: rgba(255, 209, 102, .15); }
 #btn-my-card { margin-bottom: 4px; }
 
-/* Number picker: a tall, narrow panel down the left side */
-@media (min-width: 761px) {
-  .picker-grid { grid-template-columns: repeat(3, 1fr); }
-}
 
 /* Congratulation banner + confetti above everything */
 #confetti { position: fixed; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 90; }
@@ -388,3 +357,14 @@ input[type='text']:focus { outline: none; border-color: var(--gold); box-shadow:
 .cheer.in { animation: cheerIn .6s cubic-bezier(.2, 1.6, .4, 1) both, cheerOut .5s ease 3.8s forwards; }
 @keyframes cheerIn { from { transform: translateX(-50%) scale(.4); opacity: 0; } }
 @keyframes cheerOut { to { transform: translateX(-50%) translateY(-20px); opacity: 0; } }
+
+/* ---------- Pick straight from the card ---------- */
+.btn-sm { padding: 8px 14px; font-size: .9rem; }
+.board-hint { text-align: center; color: var(--muted); font-weight: 600; min-height: 1.4em; margin-top: 8px; }
+.board-hint.hot { color: var(--gold); }
+.board:not(.setup) .cell { cursor: default; }
+.cell.pickable { cursor: pointer; animation: pickPulse 1.2s ease-in-out infinite; border-color: var(--gold); }
+.cell.pickable:hover { transform: translateY(-3px) scale(1.06); box-shadow: 0 8px 18px rgba(0, 0, 0, .3), 0 0 0 3px rgba(255, 209, 102, .6); }
+@keyframes pickPulse { 50% { box-shadow: 0 0 0 5px rgba(255, 209, 102, .4), inset 0 -4px 0 color-mix(in srgb, var(--col) 70%, #fff); } }
+.cell.shake { animation: shake .4s; }
+@keyframes shake { 20%, 60% { transform: translateX(-5px); } 40%, 80% { transform: translateX(5px); } }

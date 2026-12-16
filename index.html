@@ -108,6 +108,7 @@
         <div class="turn-top">
           <div id="turn-banner" class="turn-banner" aria-live="polite"></div>
           <div class="room-strip">
+            <button id="btn-random-pick" class="btn btn-accent btn-sm" type="button" hidden>🎲 Skip turn (random pick)</button>
             <span>Room <strong id="game-room-id">------</strong></span>
             <span class="pill" id="game-round">Round 1</span>
           </div>
@@ -121,18 +122,7 @@
 
       <div class="game-layout">
 
-        <!-- LEFT: pick a number -->
-        <div class="card picker-panel">
-          <div class="card-head">
-            <h2>Pick a number</h2>
-            <span id="picker-turn" class="pill turn"></span>
-          </div>
-          <div id="picker-grid" class="picker-grid" role="group" aria-label="Pick a number from 1 to 25"></div>
-          <p id="picker-note" class="muted small center-text"></p>
-          <button id="btn-random-pick" class="btn btn-accent btn-block" type="button" hidden>🎲 Random pick for current player</button>
-        </div>
-
-        <!-- CENTRE: my card -->
+        <!-- LEFT/CENTRE: the card. On your turn, tap a number on it to pick it. -->
         <div class="card board-panel">
           <div class="card-head">
             <h2 id="board-title">Your card</h2>
@@ -143,6 +133,7 @@
             <span>B</span><span>I</span><span>N</span><span>G</span><span>O</span>
           </div>
           <div id="board" class="board" role="grid" aria-label="Your Bingo card"></div>
+          <p id="board-hint" class="board-hint" aria-live="polite"></p>
           <p id="last-pick" class="last-pick" aria-live="polite">Waiting for the first pick…</p>
         </div>
 
